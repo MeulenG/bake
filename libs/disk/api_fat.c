@@ -239,7 +239,7 @@ static int __fs_format(struct chef_disk_filesystem* fs)
     }
     // fat library will always return 1 for success, 0 for failure
     // we need to invert that to match api expectations
-    return fl_format(cfs->fs, (uint32_t)cfs->sector_count, cfs->label, 0) == 1 ? 0 : -1;
+    return fl_format(cfs->fs, (uint32_t)cfs->sector_count, cfs->label, (uint32_t)cfs->sector_start) == 1 ? 0 : -1;
 }
 
 static int __fs_create_directory(struct chef_disk_filesystem* fs, struct chef_disk_fs_create_directory_params* params)
