@@ -112,7 +112,7 @@ static int fatfs_erase_sectors(struct fatfs *fs, uint32 lba, int count)
 //-----------------------------------------------------------------------------
 // fatfs_create_boot_sector: Create the boot sector
 //-----------------------------------------------------------------------------
-static int fatfs_create_boot_sector(struct fatfs *fs, uint32 boot_sector_lba, uint32 vol_sectors, const char *name, int is_fat32)
+static int fatfs_create_boot_sector(struct fatfs *fs, uint32 boot_sector_lba, uint32 vol_sectors, const char *name, int is_fat32, uint32 partition_lba)
 {
     uint32 total_clusters;
     int i;
@@ -199,10 +199,10 @@ static int fatfs_create_boot_sector(struct fatfs *fs, uint32 boot_sector_lba, ui
         fs->currentsector.sector[27] = 0x00;
 
         // Hidden sectors (partition LBA start)
-        fs->currentsector.sector[28] = (uint8)((boot_sector_lba>>0)&0xFF);
-        fs->currentsector.sector[29] = (uint8)((boot_sector_lba>>8)&0xFF);
-        fs->currentsector.sector[30] = (uint8)((boot_sector_lba>>16)&0xFF);
-        fs->currentsector.sector[31] = (uint8)((boot_sector_lba>>24)&0xFF);
+        fs->currentsector.sector[28] = (uint8)((partition_lba>>0)&0xFF);
+        fs->currentsector.sector[29] = (uint8)((partition_lba>>8)&0xFF);
+        fs->currentsector.sector[30] = (uint8)((partition_lba>>16)&0xFF);
+        fs->currentsector.sector[31] = (uint8)((partition_lba>>24)&0xFF);
 
         // Total sectors for this volume
         fs->currentsector.sector[32] = (uint8)((vol_sectors>>0)&0xFF);
@@ -264,10 +264,10 @@ static int fatfs_create_boot_sector(struct fatfs *fs, uint32 boot_sector_lba, ui
         fs->currentsector.sector[27] = 0x00;
 
         // Hidden sectors (partition LBA start)
-        fs->currentsector.sector[28] = (uint8)((boot_sector_lba>>0)&0xFF);
-        fs->currentsector.sector[29] = (uint8)((boot_sector_lba>>8)&0xFF);
-        fs->currentsector.sector[30] = (uint8)((boot_sector_lba>>16)&0xFF);
-        fs->currentsector.sector[31] = (uint8)((boot_sector_lba>>24)&0xFF);
+        fs->currentsector.sector[28] = (uint8)((partition_lba>>0)&0xFF);
+        fs->currentsector.sector[29] = (uint8)((partition_lba>>8)&0xFF);
+        fs->currentsector.sector[30] = (uint8)((partition_lba>>16)&0xFF);
+        fs->currentsector.sector[31] = (uint8)((partition_lba>>24)&0xFF);
 
         // Total sectors for this volume
         fs->currentsector.sector[32] = (uint8)((vol_sectors>>0)&0xFF);
@@ -423,6 +423,33 @@ static int fatfs_erase_fat(struct fatfs *fs, int is_fat32)
     return 1;
 }
 //-----------------------------------------------------------------------------
+// fatfs_create_volume_label: Root directory entry with the volume label. The boot
+// sector carries the same label, and tools expect the two to match.
+//-----------------------------------------------------------------------------
+static int fatfs_create_volume_label(struct fatfs *fs, uint32 rootdir_lba, const char *name)
+{
+    int i;
+
+    if (name == NULL || name[0] == 0)
+        return 1;
+
+    // The root directory has just been erased, so this sector only holds the label entry
+    memset(fs->currentsector.sector, 0, FAT_SECTOR_SIZE);
+    for (i=0;i<11;i++)
+    {
+        if (i < (int)strlen(name))
+            fs->currentsector.sector[i] = name[i];
+        else
+            fs->currentsector.sector[i] = ' ';
+    }
+    fs->currentsector.sector[11] = FILE_ATTR_VOLUME_ID;
+
+    if (fs->disk_io.write_media(rootdir_lba, fs->currentsector.sector, 1, fs->disk_io.user_ctx))
+        return 1;
+    else
+        return 0;
+}
+//-----------------------------------------------------------------------------
 // fatfs_format_fat16: Format a FAT16 partition
 //-----------------------------------------------------------------------------
 int fatfs_format_fat16(struct fatfs *fs, uint32 volume_sectors, const char *name, uint32 partition_lba)
@@ -447,8 +474,8 @@ int fatfs_format_fat16(struct fatfs *fs, uint32 volume_sectors, const char *name
 
     // Sector 0: Boot sector
     // NOTE: We don't need an MBR, it is a waste of a good sector!
-    fs->lba_begin = partition_lba;
-    if (!fatfs_create_boot_sector(fs, fs->lba_begin, volume_sectors, name, 0))
+    fs->lba_begin = 0;
+    if (!fatfs_create_boot_sector(fs, fs->lba_begin, volume_sectors, name, 0, partition_lba))
         return 0;
 
     // For FAT16 (which this may be), rootdir_first_cluster is actuall rootdir_first_sector
@@ -467,6 +494,9 @@ int fatfs_format_fat16(struct fatfs *fs, uint32 volume_sectors, const char *name
 
     // Erase Root directory
     if (!fatfs_erase_sectors(fs, fs->lba_begin + fs->rootdir_first_sector, fs->rootdir_sectors))
+        return 0;
+
+    if (!fatfs_create_volume_label(fs, fs->lba_begin + fs->rootdir_first_sector, name))
         return 0;
 
     fs->valid = 1;
@@ -497,8 +527,8 @@ int fatfs_format_fat32(struct fatfs *fs, uint32 volume_sectors, const char *name
 
     // Sector 0: Boot sector
     // NOTE: We don't need an MBR, it is a waste of a good sector!
-    fs->lba_begin = partition_lba;
-    if (!fatfs_create_boot_sector(fs, fs->lba_begin, volume_sectors, name, 1))
+    fs->lba_begin = 0;
+    if (!fatfs_create_boot_sector(fs, fs->lba_begin, volume_sectors, name, 1, partition_lba))
         return 0;
 
     // First FAT LBA address
@@ -517,6 +547,9 @@ int fatfs_format_fat32(struct fatfs *fs, uint32 volume_sectors, const char *name
 
     // Erase Root directory
     if (!fatfs_erase_sectors(fs, fatfs_lba_of_cluster(fs, fs->rootdir_first_cluster), fs->sectors_per_cluster))
+        return 0;
+
+    if (!fatfs_create_volume_label(fs, fatfs_lba_of_cluster(fs, fs->rootdir_first_cluster), name))
         return 0;
 
     fs->valid = 1;

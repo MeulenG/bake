@@ -36,6 +36,8 @@ DEFAULT_CASES=(
     hello-runtime
     dummy-store-roundtrip
     order-fetch-from-store
+    mkcdk-fat-layout
+    mkcdk-fat-consistency
 )
 
 if [[ $# -gt 0 ]]; then
